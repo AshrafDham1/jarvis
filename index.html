@@ -231,7 +231,7 @@ body.s-listening .mic{background:radial-gradient(circle at 35% 30%,#fff,var(--am
   <select id="sVoiceMode"><option value="eleven">Premium British (ElevenLabs)</option><option value="browser">Built-in browser voice</option></select>
   <div id="elBox">
     <div class="row2"><div><label>ELEVENLABS KEY</label><input id="sEl" type="password" spellcheck="false" placeholder="Paste your free key"></div>
-    <div><label>VOICE</label><select id="sElV"><option value="onwK4e9ZLuTAKqWW03F9">Daniel · deep, composed</option><option value="JBFqnCBsd6RMkjVDRZzb">George · warm</option><option value="custom">Custom voice ID…</option></select></div></div>
+    <div><label>VOICE</label><select id="sElV"><option value="onwK4e9ZLuTAKqWW03F9">JARVIS · British butler (Daniel)</option><option value="JBFqnCBsd6RMkjVDRZzb">George · warm</option><option value="custom">Custom voice ID…</option></select></div></div>
     <input id="sElCustom" class="hide" spellcheck="false" placeholder="Voice ID" style="margin-top:8px">
     <label class="chk"><input type="checkbox" id="sFx"> AI voice effect (subtle radio and room tone)</label>
     <div class="help">Free key: elevenlabs.io › Profile › API keys. It stays on this device.</div>
@@ -255,7 +255,7 @@ const store = {
   set(k, v) { mem[k] = v; try { localStorage.setItem('jarvis.' + k, JSON.stringify(v)); } catch (e) { } }
 };
 const S = Object.assign({ url: '', passcode: '', lang: 'en-GB', voiceURI: '', rate: 1, voiceMode: 'eleven', elKey: '', elVoice: 'onwK4e9ZLuTAKqWW03F9', fx: true, wake: false, sfx: true, demo: false }, store.get('settings', {}));
-if (S.elVoice === 'JBFqnCBsd6RMkjVDRZzb' && !store.get('v4', false)) S.elVoice = 'onwK4e9ZLuTAKqWW03F9';
+if (!store.get('v5', false)) { S.elVoice = 'onwK4e9ZLuTAKqWW03F9'; S.fx = true; S.voiceMode = 'eleven'; store.set('v5', true); }
 store.set('v4', true);
 const qs = new URLSearchParams(location.search);
 if (qs.has('demo')) S.demo = true;
@@ -414,13 +414,31 @@ function sfx(k) {
   else if (k === 'boot') { tone(90, 700, 0, 1, .035, 'sawtooth'); tone(700, 1400, .5, .5, .025); }
 }
 function buildChain() {
-  // subtle "AI" colouring: high-pass, presence lift, short room
-  const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 110;
-  const pr = ac.createBiquadFilter(); pr.type = 'peaking'; pr.frequency.value = 3200; pr.Q.value = .9; pr.gain.value = 3;
-  const dry = ac.createGain(), wet = ac.createGain(); wet.gain.value = .16;
-  const cv = ac.createConvolver(); const len = ac.sampleRate * .35, buf = ac.createBuffer(2, len, ac.sampleRate);
-  for (let c = 0; c < 2; c++) { const ch = buf.getChannelData(c); for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3); }
-  cv.buffer = buf; hp.connect(pr); pr.connect(dry); pr.connect(cv); cv.connect(wet); dry.connect(outAn); wet.connect(outAn);
+  // "AI butler" colouring: clean EQ, shimmering stereo double, metallic sheen, short bright room
+  const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 140;
+  const mud = ac.createBiquadFilter(); mud.type = 'peaking'; mud.frequency.value = 320; mud.Q.value = 1; mud.gain.value = -3;
+  const pr = ac.createBiquadFilter(); pr.type = 'peaking'; pr.frequency.value = 3000; pr.Q.value = .8; pr.gain.value = 3.5;
+  const air = ac.createBiquadFilter(); air.type = 'highshelf'; air.frequency.value = 8000; air.gain.value = 4;
+  const comp = ac.createDynamicsCompressor(); comp.threshold.value = -22; comp.ratio.value = 3; comp.attack.value = .004; comp.release.value = .15;
+  hp.connect(mud); mud.connect(pr); pr.connect(air); air.connect(comp);
+  const out = ac.createGain(); out.gain.value = 1.1; out.connect(outAn);
+  const dry = ac.createGain(); dry.gain.value = .9; comp.connect(dry); dry.connect(out);
+  // stereo doubling with slow modulation (the "digital presence")
+  const mk = (pan, base, rate) => {
+    const d = ac.createDelay(.05); d.delayTime.value = base;
+    const lfo = ac.createOscillator(), lg = ac.createGain(); lfo.frequency.value = rate; lg.gain.value = .0012; lfo.connect(lg); lg.connect(d.delayTime); lfo.start();
+    const g = ac.createGain(); g.gain.value = .22; const p = ac.createStereoPanner ? ac.createStereoPanner() : null;
+    comp.connect(d); d.connect(g); if (p) { p.pan.value = pan; g.connect(p); p.connect(out); } else g.connect(out);
+  };
+  mk(-.6, .011, .35); mk(.6, .017, .27);
+  // faint metallic sheen: very short resonant comb
+  const cd = ac.createDelay(.01); cd.delayTime.value = .0019; const cfb = ac.createGain(); cfb.gain.value = .35; const cw = ac.createGain(); cw.gain.value = .07;
+  comp.connect(cd); cd.connect(cfb); cfb.connect(cd); cd.connect(cw); cw.connect(out);
+  // short bright room
+  const wet = ac.createGain(); wet.gain.value = .12;
+  const cv = ac.createConvolver(); const len = Math.floor(ac.sampleRate * .28), buf = ac.createBuffer(2, len, ac.sampleRate);
+  for (let c = 0; c < 2; c++) { const ch = buf.getChannelData(c); for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 4); }
+  cv.buffer = buf; comp.connect(cv); cv.connect(wet); wet.connect(out);
   return hp;
 }
 let tok = 0, voices = [];
@@ -436,7 +454,7 @@ async function speak(text) {
   parts.forEach((p, i) => { const u = new SpeechSynthesisUtterance(p.trim()); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = S.lang; u.rate = +S.rate || 1; u.pitch = .9; u.onboundary = () => orb.kick = 1; if (i === parts.length - 1) { u.onend = done; u.onerror = done; } speechSynthesis.speak(u); });
 }
 async function eleven(text, my) {
-  const res = await fetch('https://api.elevenlabs.io/v1/text-to-speech/' + encodeURIComponent(S.elVoice) + '?output_format=mp3_44100_128&optimize_streaming_latency=3', { method: 'POST', headers: { 'xi-api-key': S.elKey, 'Content-Type': 'application/json', 'Accept': 'audio/mpeg' }, body: JSON.stringify({ text: text, model_id: 'eleven_flash_v2_5', voice_settings: { stability: .55, similarity_boost: .8, style: .15, speed: +S.rate || 1 } }) });
+  const res = await fetch('https://api.elevenlabs.io/v1/text-to-speech/' + encodeURIComponent(S.elVoice) + '?output_format=mp3_44100_128&optimize_streaming_latency=3', { method: 'POST', headers: { 'xi-api-key': S.elKey, 'Content-Type': 'application/json', 'Accept': 'audio/mpeg' }, body: JSON.stringify({ text: text, model_id: 'eleven_flash_v2_5', voice_settings: { stability: .72, similarity_boost: .85, style: 0, use_speaker_boost: true, speed: Math.min(1.15, Math.max(.8, (+S.rate || 1) * 1.04)) } }) });
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const blob = await res.blob(); if (my !== tok) return;
   const a = $('#tts'); unlock();
