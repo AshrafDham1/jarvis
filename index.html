@@ -421,7 +421,7 @@ function buildChain() {
   const air = ac.createBiquadFilter(); air.type = 'highshelf'; air.frequency.value = 8000; air.gain.value = 4;
   const comp = ac.createDynamicsCompressor(); comp.threshold.value = -22; comp.ratio.value = 3; comp.attack.value = .004; comp.release.value = .15;
   hp.connect(mud); mud.connect(pr); pr.connect(air); air.connect(comp);
-  const out = ac.createGain(); out.gain.value = 1.1; out.connect(outAn);
+  const out = ac.createGain(); out.gain.value = .85; out.connect(outAn);
   const dry = ac.createGain(); dry.gain.value = .9; comp.connect(dry); dry.connect(out);
   // stereo doubling with slow modulation (the "digital presence")
   const mk = (pan, base, rate) => {
