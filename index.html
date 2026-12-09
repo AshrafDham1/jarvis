@@ -256,7 +256,7 @@ const store = {
 };
 const S = Object.assign({ url: '', passcode: '', lang: 'en-GB', voiceURI: '', rate: 1, voiceMode: 'eleven', elKey: '', elVoice: 'onwK4e9ZLuTAKqWW03F9', fx: true, wake: false, sfx: true, demo: false }, store.get('settings', {}));
 if (!store.get('v5', false)) { S.elVoice = 'onwK4e9ZLuTAKqWW03F9'; S.fx = true; S.voiceMode = 'eleven'; store.set('v5', true); }
-store.set('v4', true);
+store.set('v4', true); if (!/^[A-Za-z0-9]{15,40}$/.test(S.elVoice || '')) S.elVoice = 'onwK4e9ZLuTAKqWW03F9';
 const qs = new URLSearchParams(location.search);
 if (qs.has('demo')) S.demo = true;
 (() => { const h = new URLSearchParams(location.hash.slice(1)); if (h.get('core') && h.get('key')) { S.url = h.get('core'); S.passcode = h.get('key'); S.demo = false; store.set('settings', S); try { window.history.replaceState(null, '', location.pathname + location.search); } catch (e) { } } })();
@@ -599,7 +599,7 @@ function openCfg() {
 function modeUI() { const el = $('#sVoiceMode').value === 'eleven'; $('#elBox').classList.toggle('hide', !el); }
 function readCfg() {
   S.url = $('#sUrl').value.trim(); S.passcode = $('#sPass').value; S.voiceMode = $('#sVoiceMode').value; S.elKey = $('#sEl').value.trim();
-  S.elVoice = $('#sElV').value === 'custom' ? ($('#sElCustom').value.trim() || 'onwK4e9ZLuTAKqWW03F9') : $('#sElV').value;
+  S.elVoice = $('#sElV').value === 'custom' ? $('#sElCustom').value.trim() : $('#sElV').value; if (!/^[A-Za-z0-9]{15,40}$/.test(S.elVoice)) S.elVoice = 'onwK4e9ZLuTAKqWW03F9';
   S.fx = $('#sFx').checked; S.voiceURI = $('#sVoice').value; S.rate = +$('#sRate').value; S.lang = $('#sLang').value; S.wake = $('#sWake').checked; S.sfx = $('#sSfx').checked;
   if (S.url) S.demo = false;
 }
