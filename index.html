@@ -375,6 +375,7 @@ function typeText(el, text) { clearInterval(tt); let i = 0; const s = String(tex
 async function send(text) {
   text = String(text || '').trim(); if (!text || busy) return;
   if (!$('#auth').classList.contains('hide')) { if (/^(yes|approve|confirm|send( it)?|go ahead)\b/i.test(text)) return decide('approve'); if (/^(no|reject|cancel)\b/i.test(text)) return decide('reject'); }
+  if (/^(hey\s+)?(jarvis[,.!]?\s*)?(brief me|(give me |run )?(my |the )?(morning |daily )?brief(ing)?|what('s| is| does) my day( look)?( like)?( today)?)[.?!]*$/i.test(text)) return runBrief(text, /update|again|refresh/i.test(text));
   $('#you').textContent = text; $('#ai').textContent = '';
   chat.push({ role: 'user', text: text }); busy = true; setState('thinking'); sfx('think');
   try {
@@ -386,11 +387,12 @@ async function send(text) {
   } catch (e) { busy = false; chat.pop(); setState('error'); sfx('err'); $('#ai').textContent = e.message; setTimeout(() => state === 'error' && setState('idle'), 2500); }
 }
 $('#form').onsubmit = e => { e.preventDefault(); const v = $('#cmd').value; $('#cmd').value = ''; unlock(); send(v); };
-$('#brief').onclick = async () => {
-  unlock(); if (busy) return; busy = true; setState('thinking'); $('#you').textContent = 'Brief me'; $('#ai').textContent = '';
-  try { const r = await api('brief', {}); busy = false; if (r.advisor && dash) { dash.advisor = r.advisor; render(); } say(r.spoken); }
+async function runBrief(label, refresh) {
+  unlock(); if (busy) return; busy = true; setState('thinking'); sfx('think'); $('#you').textContent = label || 'Brief me'; $('#ai').textContent = '';
+  try { const r = await api('brief', { refresh: !!refresh }); busy = false; if (r.advisor && dash) { dash.advisor = r.advisor; render(); } say(r.spoken); }
   catch (e) { busy = false; setState('error'); $('#ai').textContent = e.message; setTimeout(() => setState('idle'), 2500); }
-};
+}
+$('#brief').onclick = () => runBrief('Brief me');
 function setState(s) {
   if (s !== state && (s === 'speaking' || s === 'listening')) orb.waves.push({ r: 0, a: 1 });
   state = s; document.body.className = 's-' + s;
@@ -448,20 +450,67 @@ async function speak(text) {
   stopSpeak(); const c = clean(text); if (!c) { setState('idle'); return; }
   const my = ++tok; setState('speaking');
   const done = () => { if (my === tok) { setState('idle'); if (S.wake) setTimeout(wakeStart, 400); } };
-  if (S.voiceMode === 'eleven' && S.elKey) { try { await eleven(c, my); done(); return; } catch (e) { if (my !== tok) return; toast('Premium voice failed: ' + e.message + '. Using built-in voice.', 'warn'); } }
-  if (!window.speechSynthesis) return done();
-  const v = pickVoice(); const parts = c.match(/[^.!?؟]+[.!?؟]*\s*/g) || [c];
-  parts.forEach((p, i) => { const u = new SpeechSynthesisUtterance(p.trim()); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = S.lang; u.rate = +S.rate || 1; u.pitch = .9; u.onboundary = () => orb.kick = 1; if (i === parts.length - 1) { u.onend = done; u.onerror = done; } speechSynthesis.speak(u); });
+  let rest = c;
+  if (S.voiceMode === 'eleven' && S.elKey) {
+    try { await elevenSeq(c, my); done(); return; }
+    catch (e) { if (my !== tok) return; rest = e.rest || c; toast('Premium voice failed: ' + e.message + '. Using built-in voice.', 'warn'); }
+  }
+  await browserSpeak(rest, my); done();
 }
-async function eleven(text, my) {
-  const res = await fetch('https://api.elevenlabs.io/v1/text-to-speech/' + encodeURIComponent(S.elVoice) + '?output_format=mp3_44100_128&optimize_streaming_latency=3', { method: 'POST', headers: { 'xi-api-key': S.elKey, 'Content-Type': 'application/json', 'Accept': 'audio/mpeg' }, body: JSON.stringify({ text: text, model_id: 'eleven_flash_v2_5', voice_settings: { stability: .72, similarity_boost: .85, style: 0, use_speaker_boost: true, speed: Math.min(1.15, Math.max(.8, (+S.rate || 1) * 1.04)) } }) });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
-  const blob = await res.blob(); if (my !== tok) return;
+function browserSpeak(c, my) {
+  return new Promise(res => {
+    if (!window.speechSynthesis || my !== tok) return res();
+    const v = pickVoice(); const parts = c.match(/[^.!?؟]+[.!?؟]*\s*/g) || [c];
+    parts.forEach((p, i) => { const u = new SpeechSynthesisUtterance(p.trim()); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = S.lang; u.rate = +S.rate || 1; u.pitch = .9; u.onboundary = () => orb.kick = 1; if (i === parts.length - 1) { u.onend = res; u.onerror = res; } speechSynthesis.speak(u); });
+  });
+}
+// Split into speakable chunks: a short first chunk so the voice starts fast, then fuller chunks at sentence ends.
+function chunkText(t) {
+  const sents = t.match(/[^.!?؟]+(?:[.!?؟]+["')\]]*|$)\s*/g) || [t];
+  const out = []; let cur = '';
+  for (const x of sents) {
+    const lim = out.length === 0 ? 70 : out.length === 1 ? 170 : 320;
+    if (cur && (cur + x).length > lim) { out.push(cur.trim()); cur = ''; }
+    cur += x;
+    if (out.length === 0 && cur.length >= 40) { out.push(cur.trim()); cur = ''; }
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out.filter(Boolean);
+}
+const EL_MODELS = ['eleven_v4_turbo', 'eleven_flash_v2_5'];
+async function ttsFetch(text) {
+  let mi = Math.max(0, EL_MODELS.indexOf(store.get('elModel', EL_MODELS[0])));
+  for (; mi < EL_MODELS.length; mi++) {
+    const res = await fetch('https://api.elevenlabs.io/v1/text-to-speech/' + encodeURIComponent(S.elVoice) + '?output_format=mp3_44100_128', { method: 'POST', headers: { 'xi-api-key': S.elKey, 'Content-Type': 'application/json', 'Accept': 'audio/mpeg' }, body: JSON.stringify({ text: text, model_id: EL_MODELS[mi], voice_settings: { stability: .72, similarity_boost: .85, style: 0, use_speaker_boost: true, speed: Math.min(1.15, Math.max(.8, (+S.rate || 1) * 1.04)) } }) });
+    if (res.ok) { if (store.get('elModel', '') !== EL_MODELS[mi]) store.set('elModel', EL_MODELS[mi]); return res.blob(); }
+    if (res.status === 401 || res.status === 429 || mi === EL_MODELS.length - 1) throw new Error('HTTP ' + res.status);
+    // model not available on this account or plan: try the next one
+  }
+}
+function ensureChain() {
   const a = $('#tts'); unlock();
-  if (ac && !srcMade) { const src = ac.createMediaElementSource(a); outAn = ac.createAnalyser(); outAn.fftSize = 1024; outAn.connect(ac.destination); fxIn = buildChain(); src.connect(fxIn); srcMade = true; src._fx = src; window._src = src; }
+  if (ac && !srcMade) { const src = ac.createMediaElementSource(a); outAn = ac.createAnalyser(); outAn.fftSize = 1024; outAn.connect(ac.destination); fxIn = buildChain(); src.connect(fxIn); srcMade = true; window._src = src; }
   if (srcMade) { const src = window._src; src.disconnect(); src.connect(S.fx ? fxIn : outAn); }
-  a.src = URL.createObjectURL(blob); await a.play();
+  return a;
+}
+async function playBlob(blob, my) {
+  if (my !== tok) return;
+  const a = ensureChain(); const url = URL.createObjectURL(blob);
+  a.src = url; await a.play();
   await new Promise(r => { a.onended = r; a.onerror = r; a.onpause = r; });
+  URL.revokeObjectURL(url);
+}
+async function elevenSeq(text, my) {
+  const chunks = chunkText(text);
+  let next = ttsFetch(chunks[0]);
+  for (let i = 0; i < chunks.length; i++) {
+    let blob;
+    try { blob = await next; } catch (e) { e.rest = chunks.slice(i).join(' '); throw e; }
+    if (my !== tok) return;
+    if (i + 1 < chunks.length) { next = ttsFetch(chunks[i + 1]); next.catch(() => { }); }
+    await playBlob(blob, my);
+    if (my !== tok) return;
+  }
 }
 function loadVoices() {
   voices = (window.speechSynthesis && speechSynthesis.getVoices()) || [];
@@ -627,6 +676,17 @@ async function boot() {
   if (!ok) { openCfg(); setState('error'); return; }
   const v = (dash && dash.vitals) || {}; const n = new Date().getHours();
   let gr = (n < 12 ? 'Good morning' : n < 18 ? 'Good afternoon' : 'Good evening') + ', ' + addr + '.';
+  const today = new Date().toDateString();
+  if (store.get('briefDay', '') !== today) {
+    // first time today: full cinematic briefing; greet while it is being prepared
+    store.set('briefDay', today); busy = true; $('#you').textContent = ''; const bp = api('brief', { greet: false });
+    bp.catch(() => { });
+    typeText($('#ai'), gr); await speak(gr + ' Welcome back.');
+    if (!state || state !== 'speaking') setState('thinking');
+    try { const r = await bp; busy = false; if (r.advisor && dash) { dash.advisor = r.advisor; render(); } say(r.spoken); }
+    catch (e) { busy = false; setState('idle'); }
+    if (S.wake) wakeStart(); return;
+  }
   if (v.awaiting) gr += ' ' + v.awaiting + (v.awaiting > 1 ? ' items need' : ' item needs') + ' your approval.';
   else if (v.deadlines_week) gr += ' ' + v.deadlines_week + ' deadline' + (v.deadlines_week > 1 ? 's' : '') + ' this week.';
   say(gr); if (S.wake) wakeStart();
