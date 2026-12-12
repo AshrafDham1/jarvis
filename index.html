@@ -453,7 +453,7 @@ async function speak(text) {
   let rest = c;
   if (S.voiceMode === 'eleven' && S.elKey) {
     try { await elevenSeq(c, my); done(); return; }
-    catch (e) { if (my !== tok) return; rest = e.rest || c; toast('Premium voice failed: ' + e.message + '. Using built-in voice.', 'warn'); }
+    catch (e) { if (my !== tok) return; rest = e.rest || c; if (/401/.test(e.message) && await syncVoice(false)) { try { await elevenSeq(rest, my); done(); return; } catch (e2) { } } if (my !== tok) return; toast('Premium voice failed: ' + e.message + '. Using built-in voice.', 'warn'); }
   }
   await browserSpeak(rest, my); done();
 }
@@ -656,7 +656,16 @@ $('#btnCfg').onclick = openCfg; $('#sClose').onclick = () => $('#cfg').classList
 $('#sVoiceMode').onchange = modeUI; $('#sElV').onchange = () => $('#sElCustom').classList.toggle('hide', $('#sElV').value !== 'custom');
 $('#sLang').onchange = () => { S.lang = $('#sLang').value; S.voiceURI = ''; loadVoices(); };
 $('#sTest').onclick = () => { readCfg(); unlock(); speak('Good evening, ' + addr + '. All systems are online.'); };
-$('#sSave').onclick = async () => { readCfg(); store.set('settings', S); $('#cfg').classList.add('hide'); wakeStop(); if (S.wake) wakeStart(); try { await api('ping'); toast('Linked.'); refresh(); } catch (e) { toast(e.message, 'bad'); } };
+$('#sSave').onclick = async () => { readCfg(); store.set('settings', S); $('#cfg').classList.add('hide'); wakeStop(); if (S.wake) wakeStart(); try { await api('ping'); toast('Linked.'); refresh(); syncVoice(true); } catch (e) { toast(e.message, 'bad'); } };
+// Share the premium voice key through the core, so every connected device gets it.
+async function syncVoice(push) {
+  if (!live()) return;
+  try {
+    if (push) { if (/^sk_/.test(S.elKey || '')) await api('voice_set', { elKey: S.elKey, elVoice: S.elVoice }); return; }
+    const r = await api('voice_get', {});
+    if (r && r.elKey && r.elKey !== S.elKey) { S.elKey = r.elKey; S.voiceMode = 'eleven'; if (r.elVoice) S.elVoice = r.elVoice; store.set('settings', S); return true; }
+  } catch (e) { }
+}
 
 /* ---------- boot ---------- */
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -670,6 +679,7 @@ async function boot() {
   try { speechSynthesis.speak(new SpeechSynthesisUtterance('')); } catch (e) { }
   await line('Core', () => wait(150).then(() => 'OK'));
   const ok = await line(live() ? 'Secure link' : 'Demo link', () => api('ping').then(() => live() ? 'LINKED' : 'DEMO'));
+  if (ok && live() && !/^sk_/.test(S.elKey || '')) await syncVoice(false);
   await line('Voice', () => wait(120).then(() => S.voiceMode === 'eleven' && S.elKey ? 'PREMIUM' : 'STANDARD'));
   await refresh(); await wait(250);
   $('#boot').classList.add('gone'); $('#app').classList.add('on'); size(); orb.waves.push({ r: 0, a: 1.4 });
